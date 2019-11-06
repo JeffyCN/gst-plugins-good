@@ -440,6 +440,38 @@ gst_v4l2_src_parse_fixed_struct (GstStructure * s,
 
 /* TODO Consider framerate */
 static gint
+gst_v4l2src_get_format_loss (GstStructure * s)
+{
+  GstVideoFormat format;
+  const gchar *buf = g_getenv ("GST_V4L2_PREFERRED_FOURCC");
+  guint32 fourcc, loss;
+
+  if (!buf)
+    return 0;
+
+  format =
+      gst_video_format_from_string (gst_structure_get_string (s, "format"));
+  if (format == GST_VIDEO_FORMAT_UNKNOWN)
+    return 0;
+
+  fourcc = gst_video_format_to_fourcc (format);
+
+  loss = 0;
+  while (buf) {
+    if (buf[0] == ':')
+      buf++;
+
+    if (!strncmp (buf, (char *) &fourcc, 4))
+      return loss;
+
+    buf = strchr (buf, ':');
+    loss++;
+  }
+
+  return loss;
+}
+
+static gint
 gst_v4l2src_fixed_caps_compare (GstCaps * caps_a, GstCaps * caps_b,
     struct PreferredCapsInfo *pref)
 {
@@ -480,6 +512,11 @@ gst_v4l2src_fixed_caps_compare (GstCaps * caps_a, GstCaps * caps_b,
   /* Adjust slightly in case width/height matched the preference */
   if (aw == pref->width)
     ad -= 1;
+
+  if (ad == bd) {
+    ad = gst_v4l2src_get_format_loss (a);
+    bd = gst_v4l2src_get_format_loss (b);
+  }
 
   if (ah == pref->height)
     ad -= 1;
