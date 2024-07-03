@@ -1217,6 +1217,10 @@ gst_v4l2src_create (GstPushSrc * src, GstBuffer ** buf)
     {
       GstV4l2BufferPool *obj_pool =
           GST_V4L2_BUFFER_POOL_CAST (gst_v4l2_object_get_buffer_pool (obj));
+
+      if (g_getenv("GST_V4L2SRC_NO_CACHE_CLEAN"))
+        obj_pool->extra_buf_flags |= V4L2_BUF_FLAG_NO_CACHE_CLEAN;
+
       ret = gst_v4l2_buffer_pool_process (obj_pool, buf, NULL);
       if (obj_pool)
         gst_object_unref (obj_pool);
