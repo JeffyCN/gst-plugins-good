@@ -3449,6 +3449,16 @@ gst_matroska_read_common_reset (GstElement * element,
     ctx->internal_toc = NULL;
   }
   ctx->toc_updated = FALSE;
+
+  {
+    const gchar *env = g_getenv ("GST_MATROSKA_ALLOW_SKIP");
+
+    ctx->allow_skipping = env && env[0] &&
+        g_ascii_strcasecmp (env, "0") != 0 &&
+        g_ascii_strcasecmp (env, "false") != 0 &&
+        g_ascii_strcasecmp (env, "no") != 0 &&
+        g_ascii_strcasecmp (env, "off") != 0;
+  }
 }
 
 /* call with object lock held */
