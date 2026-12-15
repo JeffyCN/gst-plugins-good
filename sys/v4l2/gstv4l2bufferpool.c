@@ -1250,6 +1250,8 @@ gst_v4l2_buffer_pool_qbuf (GstV4l2BufferPool * pool, GstBuffer * buf,
     group->buffer.field = field;
   }
 
+  group->buffer.flags |= pool->extra_buf_flags;
+
   if (frame_number) {
     group->buffer.timestamp.tv_sec = *frame_number;
     group->buffer.timestamp.tv_usec = 0;
@@ -1882,6 +1884,11 @@ gst_v4l2_buffer_pool_new (GstV4l2Object * obj, GstCaps * caps)
 
   pool->video_fd = fd;
   pool->obj = obj;
+
+  if (!V4L2_TYPE_IS_OUTPUT (obj->type) &&
+      gst_v4l2_env_get_boolean ("GST_V4L2SRC_NO_CACHE_CLEAN", FALSE)) {
+    pool->extra_buf_flags |= V4L2_BUF_FLAG_NO_CACHE_CLEAN;
+  }
 
   pool->vallocator = gst_v4l2_allocator_new (GST_OBJECT (pool), obj);
   if (pool->vallocator == NULL)
