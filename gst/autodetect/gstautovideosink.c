@@ -99,6 +99,7 @@ gst_auto_video_sink_init (GstAutoVideoSink * sink)
 
   autodetect->media_klass = "Video";
   autodetect->flag = GST_ELEMENT_FLAG_SINK;
+  autodetect->preferred = g_strdup (g_getenv ("AUTOVIDEOSINK_PREFERRED"));
 
   sink->ts_offset = DEFAULT_TS_OFFSET;
 }

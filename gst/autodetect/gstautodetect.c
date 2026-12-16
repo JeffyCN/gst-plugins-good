@@ -99,6 +99,7 @@ gst_auto_detect_dispose (GObject * object)
   if (self->filter_caps)
     gst_caps_unref (self->filter_caps);
   self->filter_caps = NULL;
+  g_clear_pointer (&self->preferred, g_free);
 
   G_OBJECT_CLASS (parent_class)->dispose ((GObject *) self);
 }
@@ -271,6 +272,20 @@ gst_auto_detect_find_best (GstAutoDetect * self)
 
   GST_LOG_OBJECT (self, "Trying to find usable %s elements ...",
       self->media_klass_lc);
+
+  if (self->preferred && self->preferred[0]) {
+    for (item = list; item != NULL; item = item->next) {
+      GstElementFactory *f = GST_ELEMENT_FACTORY (item->data);
+
+      if (!strcmp (self->preferred, GST_OBJECT_NAME (f))) {
+        GST_DEBUG_OBJECT (self, "Preferred %s", GST_OBJECT_NAME (f));
+
+        list = g_list_delete_link (list, item);
+        list = g_list_prepend (list, f);
+        break;
+      }
+    }
+  }
 
   for (item = list; item != NULL; item = item->next) {
     GstElementFactory *f = GST_ELEMENT_FACTORY (item->data);

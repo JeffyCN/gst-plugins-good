@@ -99,6 +99,7 @@ gst_auto_audio_sink_init (GstAutoAudioSink * sink)
 
   autodetect->media_klass = "Audio";
   autodetect->flag = GST_ELEMENT_FLAG_SINK;
+  autodetect->preferred = g_strdup (g_getenv ("AUTOAUDIOSINK_PREFERRED"));
 
   sink->ts_offset = DEFAULT_TS_OFFSET;
 }
