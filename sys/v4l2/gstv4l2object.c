@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
@@ -3155,11 +3156,23 @@ gst_v4l2_object_probe_caps_for_format (GstV4l2Object * v4l2object,
   gint fd = v4l2object->video_fd;
   struct v4l2_frmsizeenum size;
   GList *results = NULL;
+  guint32 max_width = G_MAXINT, max_height = G_MAXINT;
   guint32 w, h;
+  gboolean filtered_out = FALSE;
 
   if (pixelformat == GST_MAKE_FOURCC ('M', 'P', 'E', 'G')) {
     gst_caps_append_structure (ret, gst_structure_copy (sysmem_tmpl));
     return ret;
+  }
+
+  if (!V4L2_TYPE_IS_OUTPUT (v4l2object->type)) {
+    const gchar *buf = g_getenv ("GST_V4L2SRC_MAX_RESOLUTION");
+    guint32 vw = 0, vh = 0;
+
+    if (buf && sscanf (buf, "%ux%u", &vw, &vh) == 2 && vw && vh) {
+      max_width = MIN (vw, (guint32) G_MAXINT);
+      max_height = MIN (vh, (guint32) G_MAXINT);
+    }
   }
 
   memset (&size, 0, sizeof (struct v4l2_frmsizeenum));
@@ -3181,6 +3194,12 @@ gst_v4l2_object_probe_caps_for_format (GstV4l2Object * v4l2object,
     do {
       GST_LOG_OBJECT (v4l2object->dbg_obj, "got discrete frame size %dx%d",
           size.discrete.width, size.discrete.height);
+
+      if (size.discrete.width > max_width || size.discrete.height > max_height) {
+        filtered_out = TRUE;
+        size.index++;
+        continue;
+      }
 
       w = MIN (size.discrete.width, G_MAXINT);
       h = MIN (size.discrete.height, G_MAXINT);
@@ -3225,35 +3244,48 @@ gst_v4l2_object_probe_caps_for_format (GstV4l2Object * v4l2object,
     step_h = MAX (size.stepwise.step_height, 1);
     w = MAX (size.stepwise.min_width, step_w);
     h = MAX (size.stepwise.min_height, step_h);
-    maxw = MIN (size.stepwise.max_width, G_MAXINT);
-    maxh = MIN (size.stepwise.max_height, G_MAXINT);
+    maxw = MIN (size.stepwise.max_width, max_width);
+    maxh = MIN (size.stepwise.max_height, max_height);
 
     /* ensure maxes are multiples of the steps */
     maxw -= maxw % step_w;
     maxh -= maxh % step_h;
 
     /* FIXME: check for sanity */
+    if (maxw >= w && maxh >= h) {
+      /* we only query details for the min width/height in order to allow for
+         a big range of frameintervals.
+         The correct max framerate is tested later for the negotiated size */
+      tmp = gst_v4l2_object_probe_caps_for_format_and_size (v4l2object,
+          pixelformat, w, h, template);
 
-    /* we only query details for the min width/height in order to allow for
-       a big range of frameintervals.
-       The correct max framerate is tested later for the negotiated size */
-    tmp = gst_v4l2_object_probe_caps_for_format_and_size (v4l2object,
-        pixelformat, w, h, template);
+      if (tmp) {
+        if (maxw > w) {
+          GValue step_range = G_VALUE_INIT;
 
-    if (tmp) {
-      GValue step_range = G_VALUE_INIT;
+          g_value_init (&step_range, GST_TYPE_INT_RANGE);
+          gst_value_set_int_range_step (&step_range, w, maxw, step_w);
+          gst_structure_take_value (tmp, "width", &step_range);
+        } else {
+          gst_structure_set (tmp, "width", G_TYPE_INT, (gint) w, NULL);
+        }
 
-      g_value_init (&step_range, GST_TYPE_INT_RANGE);
-      gst_value_set_int_range_step (&step_range, w, maxw, step_w);
-      gst_structure_set_value (tmp, "width", &step_range);
+        if (maxh > h) {
+          GValue step_range = G_VALUE_INIT;
 
-      gst_value_set_int_range_step (&step_range, h, maxh, step_h);
-      gst_structure_take_value (tmp, "height", &step_range);
+          g_value_init (&step_range, GST_TYPE_INT_RANGE);
+          gst_value_set_int_range_step (&step_range, h, maxh, step_h);
+          gst_structure_take_value (tmp, "height", &step_range);
+        } else {
+          gst_structure_set (tmp, "height", G_TYPE_INT, (gint) h, NULL);
+        }
 
-      /* no point using the results list here, since there's only one struct */
-      gst_v4l2_object_update_and_append (v4l2object, pixelformat, ret, tmp,
-          sysmem_tmpl, dmabuf_tmpl);
-
+        /* no point using the results list here, since there's only one struct */
+        gst_v4l2_object_update_and_append (v4l2object, pixelformat, ret, tmp,
+            sysmem_tmpl, dmabuf_tmpl);
+      }
+    } else if (max_width < G_MAXINT || max_height < G_MAXINT) {
+      filtered_out = TRUE;
     }
   } else if (size.type == V4L2_FRMSIZE_TYPE_CONTINUOUS) {
     guint32 maxw, maxh;
@@ -3270,21 +3302,32 @@ gst_v4l2_object_probe_caps_for_format (GstV4l2Object * v4l2object,
 
     w = MAX (size.stepwise.min_width, 1);
     h = MAX (size.stepwise.min_height, 1);
-    maxw = MIN (size.stepwise.max_width, G_MAXINT);
-    maxh = MIN (size.stepwise.max_height, G_MAXINT);
+    maxw = MIN (size.stepwise.max_width, max_width);
+    maxh = MIN (size.stepwise.max_height, max_height);
 
-    tmp =
-        gst_v4l2_object_probe_caps_for_format_and_size (v4l2object, pixelformat,
-        w, h, template);
-    if (tmp) {
-      gst_structure_set (tmp, "width", GST_TYPE_INT_RANGE, (gint) w,
-          (gint) maxw, "height", GST_TYPE_INT_RANGE, (gint) h, (gint) maxh,
-          NULL);
+    if (maxw >= w && maxh >= h) {
+      tmp =
+          gst_v4l2_object_probe_caps_for_format_and_size (v4l2object,
+          pixelformat, w, h, template);
+      if (tmp) {
+        if (maxw > w)
+          gst_structure_set (tmp, "width", GST_TYPE_INT_RANGE, (gint) w,
+              (gint) maxw, NULL);
+        else
+          gst_structure_set (tmp, "width", G_TYPE_INT, (gint) w, NULL);
 
-      /* no point using the results list here, since there's only one struct */
-      gst_v4l2_object_update_and_append (v4l2object, pixelformat, ret, tmp,
-          sysmem_tmpl, dmabuf_tmpl);
+        if (maxh > h)
+          gst_structure_set (tmp, "height", GST_TYPE_INT_RANGE, (gint) h,
+              (gint) maxh, NULL);
+        else
+          gst_structure_set (tmp, "height", G_TYPE_INT, (gint) h, NULL);
 
+        /* no point using the results list here, since there's only one struct */
+        gst_v4l2_object_update_and_append (v4l2object, pixelformat, ret, tmp,
+            sysmem_tmpl, dmabuf_tmpl);
+      }
+    } else if (max_width < G_MAXINT || max_height < G_MAXINT) {
+      filtered_out = TRUE;
     }
   } else {
     gst_structure_free (template);
@@ -3304,8 +3347,11 @@ gst_v4l2_object_probe_caps_for_format (GstV4l2Object * v4l2object,
   }
 
   gst_structure_free (template);
-  if (gst_caps_is_empty (ret))
+  if (gst_caps_is_empty (ret)) {
+    if (filtered_out)
+      return ret;
     goto enum_framesizes_no_results;
+  }
 
   return ret;
 
@@ -3359,6 +3405,10 @@ default_frame_sizes:
       min_w = min_h = 1;
     if (max_w == 0 || max_h == 0)
       max_w = max_h = GST_V4L2_MAX_SIZE;
+    max_w = MIN (max_w, (gint) max_width);
+    max_h = MIN (max_h, (gint) max_height);
+    if (max_w < min_w || max_h < min_h)
+      return ret;
     /* Since we can't get framerate directly, try to use the current norm */
     if (v4l2object->tv_norm && v4l2object->norms) {
       GList *norms;
