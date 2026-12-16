@@ -320,6 +320,8 @@ gboolean     gst_v4l2_object_propose_allocation (GstV4l2Object * obj, GstQuery *
 GstBufferPool * gst_v4l2_object_get_buffer_pool (GstV4l2Object * v4l2object);
 
 GstVideoFormat gst_v4l2_object_v4l2fourcc_to_video_format (guint32 fourcc);
+gint           gst_v4l2_object_get_preferred_format_index (guint32 v4l2_fourcc,
+                                                           GstVideoFormat vfmt);
 
 GstFlowReturn  gst_v4l2_object_poll (GstV4l2Object * v4l2object, GstClockTime timeout);
 gboolean       gst_v4l2_object_subscribe_event (GstV4l2Object * v4l2object, guint32 event);

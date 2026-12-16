@@ -1292,6 +1292,16 @@ gst_v4l2_object_format_get_rank (const struct v4l2_fmtdesc *fmt)
       break;
   }
 
+  {
+    gint idx = gst_v4l2_object_get_preferred_format_index (fourcc,
+        GST_VIDEO_FORMAT_UNKNOWN);
+
+    if (idx >= 0) {
+      gint pref_rank = YUV_BASE_RANK * 2 - idx;
+      rank = (pref_rank > YUV_BASE_RANK) ? pref_rank : (YUV_BASE_RANK + 1);
+    }
+  }
+
   /* All ranks are below 1<<15 so a shift by 15
    * will a) make all non-emulated formats larger
    * than emulated and b) will not overflow
@@ -1300,6 +1310,68 @@ gst_v4l2_object_format_get_rank (const struct v4l2_fmtdesc *fmt)
     rank <<= 15;
 
   return rank;
+}
+
+gint
+gst_v4l2_object_get_preferred_format_index (guint32 v4l2_fourcc,
+    GstVideoFormat vfmt)
+{
+  const gchar *buf = g_getenv ("GST_V4L2_PREFERRED_FOURCC");
+  const gchar *vfmt_name = NULL;
+  guint32 gst_fourcc = 0;
+  gint idx = 0;
+
+  if (!buf || !buf[0])
+    return -1;
+
+  if (v4l2_fourcc != 0 && vfmt == GST_VIDEO_FORMAT_UNKNOWN)
+    vfmt = gst_v4l2_object_v4l2fourcc_to_video_format (v4l2_fourcc);
+
+  if (vfmt != GST_VIDEO_FORMAT_UNKNOWN) {
+    vfmt_name = gst_video_format_to_string (vfmt);
+    gst_fourcc = gst_video_format_to_fourcc (vfmt);
+  }
+
+  if (v4l2_fourcc == 0 && vfmt == GST_VIDEO_FORMAT_UNKNOWN)
+    return -1;
+
+  while (*buf) {
+    const gchar *end;
+    gsize len;
+
+    while (*buf == ':')
+      buf++;
+    if (!*buf)
+      break;
+
+    end = strchr (buf, ':');
+    len = end ? (gsize) (end - buf) : strlen (buf);
+
+    if (vfmt_name && strlen (vfmt_name) == len &&
+        strncmp (buf, vfmt_name, len) == 0)
+      return idx;
+
+    if (len == 4) {
+      guint32 tok_fourcc = GST_MAKE_FOURCC (buf[0], buf[1], buf[2], buf[3]);
+
+      if (v4l2_fourcc != 0 && tok_fourcc == v4l2_fourcc)
+        return idx;
+
+      if (vfmt != GST_VIDEO_FORMAT_UNKNOWN) {
+        if (gst_fourcc != 0 && tok_fourcc == gst_fourcc)
+          return idx;
+        if (gst_v4l2_object_v4l2fourcc_to_video_format (tok_fourcc) == vfmt)
+          return idx;
+      }
+    }
+
+    idx++;
+    if (!end)
+      break;
+    buf = end + 1;
+  }
+
+  return -1;
 }
 
 

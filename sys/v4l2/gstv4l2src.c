@@ -440,6 +440,29 @@ gst_v4l2_src_parse_fixed_struct (GstStructure * s,
 }
 
 static gint
+gst_v4l2src_get_format_loss (GstStructure * s)
+{
+  const gchar *env = g_getenv ("GST_V4L2_PREFERRED_FOURCC");
+  const gchar *fmt_str;
+  GstVideoFormat format;
+  gint idx;
+
+  if (!env || !env[0])
+    return 0;
+
+  fmt_str = gst_structure_get_string (s, "format");
+  if (!fmt_str)
+    return G_MAXINT / 2;
+
+  format = gst_video_format_from_string (fmt_str);
+  if (format == GST_VIDEO_FORMAT_UNKNOWN)
+    return G_MAXINT / 2;
+
+  idx = gst_v4l2_object_get_preferred_format_index (0, format);
+  return (idx >= 0) ? idx : (G_MAXINT / 2);
+}
+
+static gint
 gst_v4l2src_fixed_caps_compare (GstCaps * caps_a, GstCaps * caps_b,
     struct PreferredCapsInfo *pref)
 {
@@ -469,6 +492,11 @@ gst_v4l2src_fixed_caps_compare (GstCaps * caps_a, GstCaps * caps_b,
   // If same framerate, sort first the one with closest resolution to preference
   a_distance = ABS (aw * ah - pref->width * pref->height);
   b_distance = ABS (bw * bh - pref->width * pref->height);
+
+  if (a_distance == b_distance) {
+    a_distance = gst_v4l2src_get_format_loss (a);
+    b_distance = gst_v4l2src_get_format_loss (b);
+  }
 
   /* If the distance are equivalent, maintain the order */
   if (a_distance == b_distance)
