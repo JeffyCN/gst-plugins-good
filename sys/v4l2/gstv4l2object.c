@@ -59,6 +59,32 @@ GST_DEBUG_CATEGORY_EXTERN (v4l2_debug);
 #define GST_V4L2_DEFAULT_WIDTH          320
 #define GST_V4L2_DEFAULT_HEIGHT         240
 
+static guint DEFAULT_PROP_MIN_BUFFERS = 0;
+static gboolean DEFAULT_PROP_BUFFER_SHARING = TRUE;
+
+gboolean
+gst_v4l2_env_get_boolean (const gchar * name, gboolean default_val)
+{
+  const gchar *env = g_getenv (name);
+
+  if (!env || !env[0])
+    return default_val;
+
+  if (g_ascii_strcasecmp (env, "0") == 0 ||
+      g_ascii_strcasecmp (env, "false") == 0 ||
+      g_ascii_strcasecmp (env, "no") == 0 ||
+      g_ascii_strcasecmp (env, "off") == 0)
+    return FALSE;
+
+  if (g_ascii_strcasecmp (env, "1") == 0 ||
+      g_ascii_strcasecmp (env, "true") == 0 ||
+      g_ascii_strcasecmp (env, "yes") == 0 ||
+      g_ascii_strcasecmp (env, "on") == 0)
+    return TRUE;
+
+  return default_val;
+}
+
 enum
 {
   PROP_0,
@@ -391,6 +417,19 @@ void
 gst_v4l2_object_install_properties_helper (GObjectClass * gobject_class,
     const char *default_device)
 {
+  const gchar *buf = g_getenv ("GST_V4L2_MIN_BUFS");
+
+  if (buf && buf[0]) {
+    gchar *end = NULL;
+    gint64 val = g_ascii_strtoll (buf, &end, 10);
+
+    if (end != buf && *end == '\0' && val >= 0)
+      DEFAULT_PROP_MIN_BUFFERS = (guint) MIN (val, VIDEO_MAX_FRAME);
+  }
+
+  DEFAULT_PROP_BUFFER_SHARING =
+      gst_v4l2_env_get_boolean ("GST_V4L2_BUF_SHARING", TRUE);
+
   g_object_class_install_property (gobject_class, PROP_DEVICE,
       g_param_spec_string ("device", "Device", "Device location",
           default_device, G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
@@ -508,6 +547,18 @@ gst_v4l2_object_install_properties_helper (GObjectClass * gobject_class,
   g_object_class_install_property (gobject_class, PROP_FORCE_ASPECT_RATIO,
       g_param_spec_boolean ("force-aspect-ratio", "Force aspect ratio",
           "When enabled, the pixel aspect ratio will be enforced", TRUE,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+  g_object_class_install_property (gobject_class, PROP_MIN_BUFFERS,
+      g_param_spec_uint ("min-buffers", "Min buffers",
+          "Override the driver's min buffers (0 means auto)",
+          0, VIDEO_MAX_FRAME, DEFAULT_PROP_MIN_BUFFERS,
+          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+
+  g_object_class_install_property (gobject_class, PROP_BUFFER_SHARING,
+      g_param_spec_boolean ("buffer-sharing", "Buffer sharing",
+          "Enable buffer sharing",
+          DEFAULT_PROP_BUFFER_SHARING,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
   gst_type_mark_as_plugin_api (GST_TYPE_V4L2_DEVICE_FLAGS, 0);
@@ -652,6 +703,9 @@ gst_v4l2_object_new (GstElement * element,
     v4l2object->mmap = mmap;
     v4l2object->munmap = munmap;
   }
+
+  v4l2object->user_min_buffers = DEFAULT_PROP_MIN_BUFFERS;
+  v4l2object->buffer_sharing = DEFAULT_PROP_BUFFER_SHARING;
 
   return v4l2object;
 }
@@ -825,6 +879,12 @@ gst_v4l2_object_set_property_helper (GstV4l2Object * v4l2object,
     case PROP_FORCE_ASPECT_RATIO:
       v4l2object->keep_aspect = g_value_get_boolean (value);
       break;
+    case PROP_MIN_BUFFERS:
+      v4l2object->user_min_buffers = g_value_get_uint (value);
+      break;
+    case PROP_BUFFER_SHARING:
+      v4l2object->buffer_sharing = g_value_get_boolean (value);
+      break;
     default:
       return FALSE;
       break;
@@ -922,6 +982,12 @@ gst_v4l2_object_get_property_helper (GstV4l2Object * v4l2object,
     case PROP_FORCE_ASPECT_RATIO:
       g_value_set_boolean (value, v4l2object->keep_aspect);
       break;
+    case PROP_MIN_BUFFERS:
+      g_value_set_uint (value, v4l2object->user_min_buffers);
+      break;
+    case PROP_BUFFER_SHARING:
+      g_value_set_boolean (value, v4l2object->buffer_sharing);
+      break;
     default:
       return FALSE;
       break;
@@ -941,13 +1007,18 @@ gst_v4l2_get_driver_min_buffers (GstV4l2Object * v4l2object)
   else
     control.id = V4L2_CID_MIN_BUFFERS_FOR_CAPTURE;
 
-  if (v4l2object->ioctl (v4l2object->video_fd, VIDIOC_G_CTRL, &control) == 0) {
+  if (v4l2object->ioctl (v4l2object->video_fd, VIDIOC_G_CTRL, &control) == 0 &&
+      control.value > 0) {
     GST_DEBUG_OBJECT (v4l2object->dbg_obj,
         "driver requires a minimum of %d buffers", control.value);
     v4l2object->min_buffers = control.value;
   } else {
     v4l2object->min_buffers = 0;
   }
+
+  if (v4l2object->user_min_buffers)
+    v4l2object->min_buffers =
+        MAX (v4l2object->min_buffers, v4l2object->user_min_buffers);
 }
 
 static void
@@ -5976,7 +6047,8 @@ gst_v4l2_object_decide_allocation (GstV4l2Object * obj, GstQuery * query)
     }
   }
 
-  can_share_own_pool = (has_video_meta || !obj->need_video_meta);
+  can_share_own_pool =
+      obj->buffer_sharing && (has_video_meta || !obj->need_video_meta);
 
   gst_v4l2_get_driver_min_buffers (obj);
   /* We can't share our own pool, if it exceed V4L2 capacity */

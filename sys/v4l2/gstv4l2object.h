@@ -170,6 +170,7 @@ struct _GstV4l2Object {
   /* This will be set if supported in decide_allocation. It can be used to
    * calculate the minimum latency. */
   guint32 min_buffers;
+  guint user_min_buffers;
 
   /* wanted mode */
   GstV4l2IOMode req_mode;
@@ -200,6 +201,8 @@ struct _GstV4l2Object {
   GstStructure *extra_controls;
   gboolean keep_aspect;
   GValue *par;
+
+  gboolean buffer_sharing;
 
   /* funcs */
   GstV4l2GetInOutFunction  get_in_out_func;
@@ -250,7 +253,9 @@ GType gst_v4l2_object_get_type (void);
     PROP_CAPTURE_IO_MODE,     \
     PROP_EXTRA_CONTROLS,      \
     PROP_PIXEL_ASPECT_RATIO,  \
-    PROP_FORCE_ASPECT_RATIO
+    PROP_FORCE_ASPECT_RATIO,  \
+    PROP_MIN_BUFFERS,         \
+    PROP_BUFFER_SHARING
 
 /* create/destroy */
 GstV4l2Object*  gst_v4l2_object_new       (GstElement * element,
@@ -322,6 +327,8 @@ GstBufferPool * gst_v4l2_object_get_buffer_pool (GstV4l2Object * v4l2object);
 GstVideoFormat gst_v4l2_object_v4l2fourcc_to_video_format (guint32 fourcc);
 gint           gst_v4l2_object_get_preferred_format_index (guint32 v4l2_fourcc,
                                                            GstVideoFormat vfmt);
+gboolean       gst_v4l2_env_get_boolean (const gchar * name,
+                                         gboolean default_val);
 
 GstFlowReturn  gst_v4l2_object_poll (GstV4l2Object * v4l2object, GstClockTime timeout);
 gboolean       gst_v4l2_object_subscribe_event (GstV4l2Object * v4l2object, guint32 event);
